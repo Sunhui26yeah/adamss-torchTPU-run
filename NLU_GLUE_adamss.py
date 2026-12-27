@@ -197,9 +197,25 @@ for seed in seeds:
                         if subspaces_allocator is not None:
                             subspaces_allocator.set_total_step(args.num_epochs)
                         batch.to(device)
-                        outputs = model(**batch)
-                        loss = outputs.loss  
-                        loss.backward()
+                        if device == "tpu":
+                            # v5e-1 has 16 GB HBM, too little for RoBERTa-Large fp32 activations at batch 32 x up to
+                            # 292 tokens. Keep the global batch (one optimizer step per batch of 32) and run it as
+                            # micro-batches; weighting each micro-batch mean loss by its share of the batch makes
+                            # the accumulated gradient equal to the full-batch mean-loss gradient.
+                            seq_len = batch["input_ids"].shape[1]
+                            micro_bs = 32 if seq_len <= 96 else (16 if seq_len <= 192 else 8)
+                            n_batch = batch["input_ids"].shape[0]
+                            loss = 0.0
+                            for s in range(0, n_batch, micro_bs):
+                                micro = {k: v[s:s + micro_bs] for k, v in batch.items()}
+                                outputs = model(**micro)
+                                micro_loss = outputs.loss * (micro["input_ids"].shape[0] / n_batch)
+                                micro_loss.backward()
+                                loss = loss + micro_loss.detach()
+                        else:
+                            outputs = model(**batch)
+                            loss = outputs.loss
+                            loss.backward()
                         if step == 0:
                             print_memory_usage()
                         optimizer.step() 
