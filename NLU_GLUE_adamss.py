@@ -50,6 +50,9 @@ for seed in seeds:
         try:
             import torch_tpu  # noqa: F401  registers the "tpu" device (TorchTPU)
             device = "tpu"
+            # TorchTPU defaults to 'medium' (bf16 single-pass) float32 matmuls; the CUDA original runs true
+            # fp32 matmuls (allow_tf32=False by default), so keep float32 semantics
+            torch.set_float32_matmul_precision("highest")
         except ImportError:
             device = "cpu"
     num_labels = 2
