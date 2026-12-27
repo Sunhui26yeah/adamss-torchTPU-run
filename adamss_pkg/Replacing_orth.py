@@ -53,7 +53,7 @@ class replacing_with_AdaMSS(nn.Module):
         
         FoDs_size['num_layers']=1
  
-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        # honor the device passed by AdaMSSModel.Loading (was hard-wired to cuda-or-cpu)
         self.dtype=None
  
         self.with_bias=True

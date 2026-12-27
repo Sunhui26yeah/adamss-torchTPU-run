@@ -1,0 +1,48 @@
+diff --git a/NLU_GLUE_adamss.py b/NLU_GLUE_adamss.py
+index 5edf1bf..d06d5f4 100644
+--- a/NLU_GLUE_adamss.py
++++ b/NLU_GLUE_adamss.py
+@@ -47,7 +47,14 @@ for seed in seeds:
+     if torch.cuda.is_available():
+         device = "cuda"
+     else:
+-        device = "cpu"
++        try:
++            import torch_tpu  # noqa: F401  registers the "tpu" device (TorchTPU)
++            device = "tpu"
++            # TorchTPU defaults to 'medium' (bf16 single-pass) float32 matmuls; the CUDA original runs true
++            # fp32 matmuls (allow_tf32=False by default), so keep float32 semantics
++            torch.set_float32_matmul_precision("highest")
++        except ImportError:
++            device = "cpu"
+     num_labels = 2
+     if task == "stsb":
+         num_labels = 1
+diff --git a/adamss_pkg/Replacing_orth.py b/adamss_pkg/Replacing_orth.py
+index ee1f6a2..44fbcac 100644
+--- a/adamss_pkg/Replacing_orth.py
++++ b/adamss_pkg/Replacing_orth.py
+@@ -53,7 +53,7 @@ class replacing_with_AdaMSS(nn.Module):
+         
+         FoDs_size['num_layers']=1
+  
+-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
++        # honor the device passed by AdaMSSModel.Loading (was hard-wired to cuda-or-cpu)
+         self.dtype=None
+  
+         self.with_bias=True
+diff --git a/adamss_pkg/asa.py b/adamss_pkg/asa.py
+index 4b02af0..0bfe0a5 100644
+--- a/adamss_pkg/asa.py
++++ b/adamss_pkg/asa.py
+@@ -159,7 +159,9 @@ class SubspacesAllocator(object):
+     
+         if all_is==[] or torch.cat(all_is).size(0)<=self.curr_KK:
+             return None, model 
+-        mask_threshold = -torch.kthvalue(-torch.cat(all_is), self.curr_KK)[0].item() 
++        # aten::kthvalue has no TorchTPU kernel; the scores are tiny (one per subspace) and the result is
++        # read back with .item() anyway, so compute the same kthvalue on the CPU
++        mask_threshold = -torch.kthvalue(-torch.cat(all_is).cpu(), self.curr_KK)[0].item() 
+  
+    
+  

@@ -1,4 +1,4 @@
-===== occurrence 1 at 2026-12-27T05:31:00Z =====
+===== occurrence 1 at 2026-12-27T05:27:08Z =====
 WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
 Successfully renamed PrivateUse1 backend to 'tpu'. Device: device(type='tpu')
 Registered Python module for 'tpu'.
@@ -22,3 +22,8 @@ num_compilations=29
 num_unbounded_dynamic_hits=0
 peak_compilation_memory_bytes=unknown
 
+
+
+===== occurrence 2 at 2026-12-27T05:29:10Z =====
+Initializing All Layers:   0%|          | 0/48 [00:00<?, ?it/s]/home/<user>/venv_adamss_tpu/lib/python3.12/site-packages/torch/_linalg_utils.py:42: UserWarning: //TorchTpu/Performance// TPU is using HIGHEST precision as requested, but performance may be significantly lower. Consider using torch.set_float32_matmul_precision('medium') for better performance. (Triggered internally at csrc/ops/precisi
+  return torch.matmul(A, B)
