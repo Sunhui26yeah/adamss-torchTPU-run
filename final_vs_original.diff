@@ -1,0 +1,358 @@
+diff --git a/NLU_GLUE_adamss.py b/NLU_GLUE_adamss.py
+index 5edf1bf..e0c8abd 100644
+--- a/NLU_GLUE_adamss.py
++++ b/NLU_GLUE_adamss.py
+@@ -47,7 +47,14 @@ for seed in seeds:
+     if torch.cuda.is_available():
+         device = "cuda"
+     else:
+-        device = "cpu"
++        try:
++            import torch_tpu  # noqa: F401  registers the "tpu" device (TorchTPU)
++            device = "tpu"
++            # TorchTPU defaults to 'medium' (bf16 single-pass) float32 matmuls; the CUDA original runs true
++            # fp32 matmuls (allow_tf32=False by default), so keep float32 semantics
++            torch.set_float32_matmul_precision("highest")
++        except ImportError:
++            device = "cpu"
+     num_labels = 2
+     if task == "stsb":
+         num_labels = 1
+@@ -190,9 +197,25 @@ for seed in seeds:
+                         if subspaces_allocator is not None:
+                             subspaces_allocator.set_total_step(args.num_epochs)
+                         batch.to(device)
+-                        outputs = model(**batch)
+-                        loss = outputs.loss  
+-                        loss.backward()
++                        if device == "tpu":
++                            # v5e-1 has 16 GB HBM, too little for RoBERTa-Large fp32 activations at batch 32 x up to
++                            # 292 tokens. Keep the global batch (one optimizer step per batch of 32) and run it as
++                            # micro-batches; weighting each micro-batch mean loss by its share of the batch makes
++                            # the accumulated gradient equal to the full-batch mean-loss gradient.
++                            seq_len = batch["input_ids"].shape[1]
++                            micro_bs = 32 if seq_len <= 96 else (16 if seq_len <= 192 else 8)
++                            n_batch = batch["input_ids"].shape[0]
++                            loss = 0.0
++                            for s in range(0, n_batch, micro_bs):
++                                micro = {k: v[s:s + micro_bs] for k, v in batch.items()}
++                                outputs = model(**micro)
++                                micro_loss = outputs.loss * (micro["input_ids"].shape[0] / n_batch)
++                                micro_loss.backward()
++                                loss = loss + micro_loss.detach()
++                        else:
++                            outputs = model(**batch)
++                            loss = outputs.loss
++                            loss.backward()
+                         if step == 0:
+                             print_memory_usage()
+                         optimizer.step() 
+diff --git a/SELECTION.md b/SELECTION.md
+new file mode 100644
+index 0000000..8492d74
+--- /dev/null
++++ b/SELECTION.md
+@@ -0,0 +1,77 @@
++SLUG: `adamss`
++
++# Sub-experiment selection: AdaMSS (NeurIPS 2025) to TPU v5e-1 with TorchTPU
++
++- Paper: Zheng et al., "AdaMSS: Adaptive Multi-Subspace Approach for Parameter-Efficient Fine-Tuning", NeurIPS 2025.
++- Code: https://github.com/jzheng20/NeurIPS2025-AdaMSS @ `70d3c56927e728a69f5c2369f2b6ced4c4701ec1` (commit 1 of this repo).
++- Decided 2026-12-27 (UTC), before any TPU run.
++
++## Candidates
++
++The repository ships two launchers: `run-glue-adamss.bash` (NLU, `NLU_GLUE_adamss.py`, RoBERTa) and `run-vit-adamss.bash` (image classification, `exec_adamss.py`, ViT). NLG (Table 3, LLaMA 2-7B / Mistral-7B / Gemma-7B) has no script in the repo.
++
++| # | Model | Dataset | Paper number (AdaMSS) | Steps (bs, epochs) | Est. run time (one chip) | Fits on v5e-1 (16 GB) | Script in repo |
++|---|---|---|---|---|---|---|---|
++| 1 | RoBERTa-Large | GLUE RTE | 87.1 ± 2.1 Acc (Table 2) | 78 × 100 = 7,800 (bs 32, 100 ep) | ~1–2 h | yes (frozen backbone, 0.045M trainable; activations for bs 32, ≤ ~300 tokens) | yes (`run-glue-adamss.bash rte roberta-large ...`) |
++| 2 | RoBERTa-Large | GLUE STS-B | 91.9 ± 0.0 PCC (Table 2) | 180 × 100 = 18,000 | ~1.4 h on V100 (Table 9: 4,972 s), ~2–4 h on v5e-1 | yes | yes |
++| 3 | RoBERTa-Large | GLUE MRPC | 90.3 ± 0.5 Acc | 115 × 100 = 11,500 | ~1.5–3 h | yes | yes |
++| 4 | RoBERTa-Large | GLUE CoLA | 67.2 ± 1.2 MCC | 268 × 100 = 26,800 | ~3–5 h | yes | yes |
++| 5 | RoBERTa-Large | GLUE SST-2 / QNLI | 96.1 / 94.5 | 210k / 327k steps | days | yes | yes |
++| 6 | ViT-Large | StanfordCars | 85.24 ± 0.3 Acc (Table 1) | ~815 × 10 = 8,150 (bs 10) | ~2–3 h | probably (ViT-L 224, bs 10) | yes (`run-vit-adamss.bash cars ...`), data from a third-party HF mirror |
++| 7 | RoBERTa-Base | GLUE RTE | 77.3 ± 0.7 Acc | 7,800 | < 1 h | yes | yes (`roberta-base`) |
++
++## Choice: candidate 1, AdaMSS (with adaptive subspace allocation, ASA) on RoBERTa-Large, GLUE RTE, seed 0
++
++The abstract's NLU headline claim is "On RoBERTa-Large, AdaMSS outperforms PiSSA by 7% in average accuracy across six tasks while reducing the number of trainable parameters by approximately 94.4%". RTE is the task that carries most of that gap (Table 2: AdaMSS 87.1 vs PiSSA (r = 8) 56.8, LoRA-PRO 60.5, LoRETTA 53.0, LoRA 85.2), so it supports the headline claim directly and has a reported number (criterion 1). The repository ships the exact launcher for it, and the launcher's default model is `roberta-large` with `--MODE_SA True`, i.e. full AdaMSS rather than AdaMSS_base (criterion 2). RTE is the smallest RoBERTa-Large task (2,490 training examples, 277 validation), so 100 epochs are 7,800 steps. That fits the ~4 h budget, whereas STS-B (18k steps), CoLA (26.8k) and SST-2/QNLI do not, or only barely. The backbone is frozen and only ~45k adapter parameters train, so bs 32 fits in 16 GB HBM (criterion 3). GLUE and `FacebookAI/roberta-large` are public, and the GLUE metric script ships in the repo (criterion 4). The ViT candidate supports the other headline number but depends on third-party HF mirrors and ten-times-larger image pipelines; RoBERTa-Base RTE is cheaper but backs only the "comparable" claim, not the headline one.
++
++Hyperparameters for RoBERTa-Large RTE come from the paper's Table 19: learning rate 0.005, head learning rate 0.005, weight decay 0.5, batch size 32, 100 epochs, r_k = 1. The fixed AdaMSS settings come from `run-glue-adamss.bash`: R = 100, K = 10, ρ (`--tt`) = 3, K_target = 40, init/final warmup 5/95 epochs, mask interval 10 epochs, max length 512. Seed 0 is the first seed in the script's list and in Table 19.
++
++## Exact command (from the repository)
++
++Original launcher invocation (positional args: data, model, head_lr, fft_lr, weight_decay, r_i, seed):
++
++```
++bash run-glue-adamss.bash rte roberta-large 0.005 0.005 0.5 1 0
++```
++
++which runs
++
++```
++CUDA_VISIBLE_DEVICES=0 python NLU_GLUE_adamss.py --model_name_or_path FacebookAI/roberta-large --task rte \
++  --max_length 512 --head_lr 0.005 --fft_lr 0.005 --weight_decay 0.5 --num_epoch 100 --bs 32 --scale 49.0 \
++  --seed 0 --adamss_R 100 --adamss_K 10 --tt 3 --adamss_ri 1 --target_KK 40 --init_warmup 5 \
++  --final_warmup 95 --mask_interval 10 --MODE_SA True
++```
++
++(`--num_epoch` is an argparse prefix of `--num_epochs`. The launcher's `2>&1 | tee log/...` line lacks a line continuation, so it has no effect; we capture stdout and stderr ourselves.) Every run, GPU and TPU, uses the same Python command, launched through the measurement-only wrapper `harness/steplog.py`. The wrapper prints the loss of every training step and changes no computation:
++
++```
++PYTHONUNBUFFERED=1 python harness/steplog.py NLU_GLUE_adamss.py <the arguments above>
++```
++
++The script reports the validation accuracy after every epoch. The paper's protocol (Sec. 6.2) is "select the best epoch for each run", so the run's result is the best validation accuracy over the 100 epochs (`current_best_acc` in the log). The full run saves no checkpoint (the script has no save call).
++
++### Smoke caps (identical on GPU and TPU)
++
++`--num_epoch 2 --init_warmup 0 --final_warmup 1 --mask_interval 1`, all other arguments unchanged. That gives 2 × 78 = 156 steps (≥ 50) and two evaluations. The ASA schedule has to shrink with the epoch cap because `SubspacesAllocator.set_total_step` asserts `num_epochs > final_warmup > init_warmup`. With these values, epoch 0 runs the importance-score update and epoch 1 runs the actual masking down to K_target = 40 (`mask_to_target`, `kthvalue`), so every code path of the full run is exercised.
++
++## Consistency criteria (Part A.3), fixed before the first TPU run
++
++Reference: one GPU full run of the original code (L4, seed 0) against the TPU full run (seed 0). The two devices use different RNG streams (dropout masks, the random sketch in `torch.svd_lowrank` at initialization), so the two runs behave like two random draws of the same experiment. The thresholds are therefore based on the seed-to-seed spread the paper reports.
++
++| ID | Metric | Threshold | Justification |
++|---|---|---|---|
++| F1 (primary) | Best-epoch validation accuracy over the 100 epochs (the paper's reported number) | \|TPU − GPU\| ≤ 4.2 percentage points | Table 2 reports AdaMSS RoBERTa-Large RTE as 87.1 ± 2.1 over 5 seeds. Two runs that differ only in the hardware's numerics and RNG streams should differ by no more than about 2σ = 4.2 pp. A difference that large would change the paper's ranking against LoRA (85.2), which is the claim at stake. |
++| F2 | Epoch-averaged number of trainable adapter parameters (as printed by the script's `print_trainable_parameters`, which excludes the classifier) | \|TPU − GPU\| / GPU ≤ 10 % | Table 2 reports this quantity ("average number of trainable parameters per epoch", Sec. 6) as 0.045M, i.e. to two significant figures (0.0405M–0.0495M ≈ ±10 %). The ASA must shrink the budget to K_target = 40 subspaces on both devices. |
++| F3 | Run health | Both runs complete 7,800 steps and 100 evaluations, with no non-finite training loss | Needed for F1/F2 to mean anything (Part A.1). |
++
++Informational only (reported, no pass/fail): final-epoch accuracy, mean training loss over the last 10 epochs, distance of each run from the paper's 87.1, and wall time.
++
++### Smoke check (looser, for every smoke attempt vs the GPU smoke run)
++
++| ID | Metric | Threshold | Reason |
++|---|---|---|---|
++| S1 | Both complete 156 steps and 2 evaluations, with no non-finite loss | must hold | completeness |
++| S2 | Step-0 training loss (before any update, same first batch on both devices, since the CPU shuffle RNG is seeded identically; the adapter's B blocks start at zero, so the forward pass is the pretrained model plus the identically seeded CPU-initialized head) | \|diff\| ≤ 0.05 | the only differences are dropout masks and float rounding |
++| S3 | Mean training loss over the 156 steps | \|diff\| ≤ 0.10 | loose trajectory check (dropout differs) |
++| S4 | Epoch-1 validation accuracy | \|diff\| ≤ 10 pp | 2.4 × the full-run tolerance: after 2 epochs the model is still far from converged |
+diff --git a/adamss_pkg/Replacing_orth.py b/adamss_pkg/Replacing_orth.py
+index ee1f6a2..44fbcac 100644
+--- a/adamss_pkg/Replacing_orth.py
++++ b/adamss_pkg/Replacing_orth.py
+@@ -53,7 +53,7 @@ class replacing_with_AdaMSS(nn.Module):
+         
+         FoDs_size['num_layers']=1
+  
+-        device = 'cuda' if torch.cuda.is_available() else 'cpu'
++        # honor the device passed by AdaMSSModel.Loading (was hard-wired to cuda-or-cpu)
+         self.dtype=None
+  
+         self.with_bias=True
+diff --git a/adamss_pkg/asa.py b/adamss_pkg/asa.py
+index 4b02af0..0bfe0a5 100644
+--- a/adamss_pkg/asa.py
++++ b/adamss_pkg/asa.py
+@@ -159,7 +159,9 @@ class SubspacesAllocator(object):
+     
+         if all_is==[] or torch.cat(all_is).size(0)<=self.curr_KK:
+             return None, model 
+-        mask_threshold = -torch.kthvalue(-torch.cat(all_is), self.curr_KK)[0].item() 
++        # aten::kthvalue has no TorchTPU kernel; the scores are tiny (one per subspace) and the result is
++        # read back with .item() anyway, so compute the same kthvalue on the CPU
++        mask_threshold = -torch.kthvalue(-torch.cat(all_is).cpu(), self.curr_KK)[0].item() 
+  
+    
+  
+diff --git a/harness/compare.py b/harness/compare.py
+new file mode 100644
+index 0000000..50435fe
+--- /dev/null
++++ b/harness/compare.py
+@@ -0,0 +1,64 @@
++"""Compare a TPU run with the GPU reference using the criteria in SELECTION.md.
++
++Usage: python harness/compare.py smoke|full <tpu results dir> <gpu results dir> <out consistency.json>
++Prints a markdown table and writes {metric: {tpu, gpu, diff, threshold, pass}} plus "consistent".
++"""
++import csv
++import json
++import sys
++
++mode, tdir, gdir, out = sys.argv[1:5]
++t = json.load(open(f"{tdir}/metrics.json"))
++g = json.load(open(f"{gdir}/metrics.json"))
++exp_steps, exp_evals = (156, 2) if mode == "smoke" else (7800, 100)
++
++
++def health(m):
++    return m["num_steps"] == exp_steps and m["num_epochs_evaluated"] == exp_evals and m["nonfinite_losses"] == 0
++
++
++rows = {}
++
++
++def add(name, tv, gv, thr, ok, diff=None):
++    rows[name] = {"tpu": tv, "gpu": gv, "diff": diff if diff is not None else (None if tv is None or gv is None else tv - gv),
++                  "threshold": thr, "pass": bool(ok)}
++
++
++if mode == "smoke":
++    add("S1_health(steps,evals,nonfinite)", [t["num_steps"], t["num_epochs_evaluated"], t["nonfinite_losses"]],
++        [g["num_steps"], g["num_epochs_evaluated"], g["nonfinite_losses"]], "156 steps, 2 evals, 0 non-finite on both",
++        health(t) and health(g), diff="n/a")
++    d = t["step0_loss"] - g["step0_loss"]; add("S2_step0_loss", t["step0_loss"], g["step0_loss"], "|diff| <= 0.05", abs(d) <= 0.05)
++    d = t["mean_train_loss"] - g["mean_train_loss"]; add("S3_mean_train_loss", t["mean_train_loss"], g["mean_train_loss"], "|diff| <= 0.10", abs(d) <= 0.10)
++    d = 100 * (t["final_val_acc"] - g["final_val_acc"]); add("S4_epoch1_val_acc_pp", 100 * t["final_val_acc"], 100 * g["final_val_acc"], "|diff| <= 10 pp", abs(d) <= 10, diff=d)
++else:
++    d = 100 * (t["best_val_acc"] - g["best_val_acc"]); add("F1_best_epoch_val_acc_pp", 100 * t["best_val_acc"], 100 * g["best_val_acc"], "|diff| <= 4.2 pp", abs(d) <= 4.2, diff=d)
++    r = (t["epoch_avg_trainable_params"] - g["epoch_avg_trainable_params"]) / g["epoch_avg_trainable_params"]
++    add("F2_epoch_avg_trainable_params", t["epoch_avg_trainable_params"], g["epoch_avg_trainable_params"], "|rel diff| <= 10 %", abs(r) <= 0.10, diff=f"{100*r:+.2f} %")
++    add("F3_health(steps,evals,nonfinite)", [t["num_steps"], t["num_epochs_evaluated"], t["nonfinite_losses"]],
++        [g["num_steps"], g["num_epochs_evaluated"], g["nonfinite_losses"]], "7800 steps, 100 evals, 0 non-finite on both",
++        health(t) and health(g), diff="n/a")
++
++    def last10(d):
++        L = [float(r["loss"]) for r in csv.DictReader(open(f"{d}/train_loss.csv"))]
++        return sum(L[-780:]) / len(L[-780:])
++    info = {"final_epoch_val_acc_pp": [100 * t["final_val_acc"], 100 * g["final_val_acc"]],
++            "best_epoch": [t["best_epoch"], g["best_epoch"]],
++            "mean_train_loss_last10_epochs": [last10(tdir), last10(gdir)],
++            "best_acc_minus_paper_87.1_pp": [100 * t["best_val_acc"] - 87.1, 100 * g["best_val_acc"] - 87.1]}
++    rows["informational"] = info
++
++ok = all(v["pass"] for k, v in rows.items() if k != "informational")
++res = {"mode": mode, "checks": rows, "consistent": ok}
++json.dump(res, open(out, "w"), indent=1, default=str)
++print("| metric | TPU | GPU | diff | threshold | pass |\n|---|---|---|---|---|---|")
++fmt = lambda x: f"{x:.4f}" if isinstance(x, float) else str(x)
++for k, v in rows.items():
++    if k == "informational":
++        continue
++    print(f"| {k} | {fmt(v['tpu'])} | {fmt(v['gpu'])} | {fmt(v['diff'])} | {v['threshold']} | {'PASS' if v['pass'] else 'FAIL'} |")
++if "informational" in rows:
++    for k, v in rows["informational"].items():
++        print(f"| (info) {k} | {fmt(v[0])} | {fmt(v[1])} | | | |")
++print("CONSISTENT" if ok else "NOT CONSISTENT")
+diff --git a/harness/parse_log.py b/harness/parse_log.py
+new file mode 100644
+index 0000000..01875d6
+--- /dev/null
++++ b/harness/parse_log.py
+@@ -0,0 +1,64 @@
++"""Parse a run log of NLU_GLUE_adamss.py (launched through harness/steplog.py) into results JSON.
++
++Usage: python harness/parse_log.py <run.log> <out_dir>
++Writes <out_dir>/metrics.json, <out_dir>/train_loss.csv (step,loss,unix_time) and <out_dir>/eval.csv
++(epoch,accuracy,last_batch_loss,trainable_params).
++"""
++import json
++import os
++import re
++import sys
++
++log_path, out_dir = sys.argv[1], sys.argv[2]
++os.makedirs(out_dir, exist_ok=True)
++steps, evals, trainable = [], [], []
++first_trainable = None
++lines = []
++for raw in open(log_path, errors="replace"):
++    lines.extend(raw.rstrip("\n").split("\r"))  # tqdm writes progress bars with carriage returns
++for line in lines:
++    m = re.search(r"STEPLOSS (\d+) (\S+) (\S+)", line)
++    if m:
++        steps.append((int(m.group(1)), float(m.group(2)), float(m.group(3))))
++        continue
++    m = re.search(r"trainable params: (\d+) \|\| all params: (\d+)", line)
++    if m:
++        trainable.append(int(m.group(1)))
++        if first_trainable is None:
++            first_trainable = int(m.group(1))
++        continue
++    m = re.search(r"epoch (\d+): \{'accuracy': ([0-9.eE+-]+)\}.*train_loss: tensor\(([0-9.eE+-]+|nan)", line)
++    if m:
++        # trainable params active during this epoch = the last count printed before this eval line
++        evals.append((int(m.group(1)), float(m.group(2)), float(m.group(3)), trainable[-1] if trainable else None))
++
++with open(os.path.join(out_dir, "train_loss.csv"), "w") as f:
++    f.write("step,loss,unix_time\n")
++    for s in steps:
++        f.write(f"{s[0]},{s[1]},{s[2]}\n")
++with open(os.path.join(out_dir, "eval.csv"), "w") as f:
++    f.write("epoch,accuracy,last_batch_loss,trainable_params\n")
++    for e in evals:
++        f.write(f"{e[0]},{e[1]},{e[2]},{e[3]}\n")
++
++acc = [e[1] for e in evals]
++tp = [e[3] for e in evals if e[3] is not None]
++losses = [s[1] for s in steps]
++metrics = {
++    "num_steps": len(steps),
++    "num_epochs_evaluated": len(evals),
++    "step0_loss": losses[0] if losses else None,
++    "mean_train_loss": sum(losses) / len(losses) if losses else None,
++    "nonfinite_losses": sum(1 for x in losses if x != x or x in (float("inf"), float("-inf"))),
++    "best_val_acc": max(acc) if acc else None,
++    "best_epoch": acc.index(max(acc)) if acc else None,
++    "final_val_acc": acc[-1] if acc else None,
++    "initial_trainable_params": first_trainable,
++    "epoch_avg_trainable_params": sum(tp) / len(tp) if tp else None,
++    "final_trainable_params": tp[-1] if tp else None,
++}
++if len(steps) > 20:
++    dt = [steps[i + 1][2] - steps[i][2] for i in range(10, len(steps) - 1)]
++    metrics["median_step_seconds_after_10"] = sorted(dt)[len(dt) // 2]
++json.dump(metrics, open(os.path.join(out_dir, "metrics.json"), "w"), indent=1)
++print(json.dumps(metrics, indent=1))
+diff --git a/harness/steplog.py b/harness/steplog.py
+new file mode 100644
+index 0000000..204e344
+--- /dev/null
++++ b/harness/steplog.py
+@@ -0,0 +1,52 @@
++"""Measurement-only launcher for the unchanged AdaMSS scripts.
++
++Usage: python harness/steplog.py NLU_GLUE_adamss.py <original arguments...>   (run from the repo root)
++
++The original NLU_GLUE_adamss.py prints only the last batch's loss of each epoch. To record the training
++loss at every step (needed for the TPU-vs-GPU comparison), this launcher wraps torch.Tensor.backward to collect
++every scalar loss and torch.optim.AdamW.step to print `STEPLOSS <step> <sum of the losses since the last step>
++<unix_time>` after each optimizer step (one backward per step on the GPU; several micro-batches on the TPU).
++It reads the loss value only; it does not change any computation. The script itself runs via runpy with the
++same argv, exactly as `python NLU_GLUE_adamss.py <args>` would.
++"""
++import os
++import runpy
++import sys
++import time
++
++import torch
++
++_orig_backward = torch.Tensor.backward
++_orig_step = torch.optim.AdamW.step
++_step = [0]
++_pending = []
++
++
++def _backward(self, *args, **kwargs):
++    # with gradient accumulation (micro-batches) there are several backward calls per optimizer step:
++    # collect the scalar losses and print their sum once per optimizer step
++    if self.dim() == 0:
++        _pending.append(self.detach().float())
++    return _orig_backward(self, *args, **kwargs)
++
++
++def _step_fn(self, *args, **kwargs):
++    out = _orig_step(self, *args, **kwargs)
++    if _pending:
++        total = torch.stack([x.reshape(()) for x in _pending]).sum().item()
++        print(f"STEPLOSS {_step[0]} {total:.6f} {time.time():.3f}", flush=True)
++        _pending.clear()
++        _step[0] += 1
++    return out
++
++
++torch.Tensor.backward = _backward
++torch.optim.AdamW.step = _step_fn
++
++if __name__ == "__main__":
++    script = sys.argv[1]
++    sys.argv = sys.argv[1:]
++    sys.path.insert(0, os.getcwd())
++    t0 = time.time()
++    runpy.run_path(script, run_name="__main__")
++    print(f"HARNESS_TOTAL_SECONDS {time.time() - t0:.2f}", flush=True)

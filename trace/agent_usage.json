@@ -1,0 +1,80 @@
+{
+ "prices_usd_per_mtok": {
+  "inp": 4.0,
+  "cw": 8.0,
+  "cr": 0.2,
+  "out": 20.0
+ },
+ "dedup": "by message id",
+ "phase_bounds_utc": {
+  "1_selection_setup": [
+   "2026-12-27T05:11:04+00:00",
+   "2026-12-27T05:24:05+00:00"
+  ],
+  "2_migration": [
+   "2026-12-27T05:24:05+00:00",
+   "2026-12-27T07:52:29+00:00"
+  ],
+  "3_reporting": [
+   "2026-12-27T07:52:29+00:00",
+   "2026-12-27T08:05:20+00:00"
+  ]
+ },
+ "total": {
+  "calls": 158,
+  "input": 344,
+  "cache_write": 293146,
+  "cache_read": 23684075,
+  "output": 131737,
+  "cost_usd": 9.72
+ },
+ "by_phase": {
+  "1_selection_setup": {
+   "calls": 38,
+   "input": 76,
+   "cache_write": 124343,
+   "cache_read": 4105244,
+   "output": 37429,
+   "cost_usd": 2.56
+  },
+  "2_migration": {
+   "calls": 95,
+   "input": 216,
+   "cache_write": 131275,
+   "cache_read": 17530642,
+   "output": 75045,
+   "cost_usd": 6.06
+  },
+  "3_reporting": {
+   "calls": 25,
+   "input": 52,
+   "cache_write": 37528,
+   "cache_read": 2048189,
+   "output": 19263,
+   "cost_usd": 1.1
+  }
+ },
+ "excluded_intervals_utc": [
+  [
+   "2026-12-27T05:17:41+00:00",
+   "2026-12-27T05:20:27+00:00"
+  ],
+  [
+   "2026-12-27T05:23:03+00:00",
+   "2026-12-27T07:52:29+00:00"
+  ]
+ ],
+ "operation_time_h": {
+  "total": 0.368,
+  "1_selection_setup": 0.154,
+  "2_migration": 0.0,
+  "3_reporting": 0.214
+ },
+ "operation_time_h_alt_gpu_full_not_excluded": {
+  "total": 0.56,
+  "1_selection_setup": 0.171,
+  "2_migration": 0.175,
+  "3_reporting": 0.214
+ },
+ "wall_clock_h": 2.904
+}
