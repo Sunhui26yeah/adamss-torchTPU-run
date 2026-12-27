@@ -1,0 +1,14 @@
+{
+ "num_steps": 7800,
+ "num_epochs_evaluated": 100,
+ "step0_loss": 0.738027,
+ "mean_train_loss": 0.1381680023076923,
+ "nonfinite_losses": 0,
+ "best_val_acc": 0.8808664259927798,
+ "best_epoch": 18,
+ "final_val_acc": 0.851985559566787,
+ "initial_trainable_params": 97152,
+ "epoch_avg_trainable_params": 46386.6,
+ "final_trainable_params": 15528,
+ "median_step_seconds_after_10": 0.939000129699707
+}
