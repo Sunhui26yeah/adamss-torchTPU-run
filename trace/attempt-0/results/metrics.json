@@ -1,0 +1,13 @@
+{
+ "num_steps": 2,
+ "num_epochs_evaluated": 0,
+ "step0_loss": 0.700819,
+ "mean_train_loss": 0.700987,
+ "nonfinite_losses": 0,
+ "best_val_acc": null,
+ "best_epoch": null,
+ "final_val_acc": null,
+ "initial_trainable_params": 97152,
+ "epoch_avg_trainable_params": null,
+ "final_trainable_params": null
+}

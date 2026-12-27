@@ -1,0 +1,16 @@
+{
+ "attempt": 0,
+ "type": "smoke",
+ "sha": "190b214",
+ "branch": "attempt-0",
+ "pr": 1,
+ "start_utc": "2026-12-27T05:24:13Z",
+ "end_utc": "2026-12-27T05:25:33Z",
+ "exit_code": 143,
+ "wall_time_s": 80.0,
+ "consistency": {},
+ "consistent": false,
+ "error_first_line": null,
+ "fixes_issue": null,
+ "opened_issue": "#2"
+}
