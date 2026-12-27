@@ -13,9 +13,11 @@ log_path, out_dir = sys.argv[1], sys.argv[2]
 os.makedirs(out_dir, exist_ok=True)
 steps, evals, trainable = [], [], []
 first_trainable = None
-for line in open(log_path, errors="replace"):
-    line = line.rstrip("\n")
-    m = re.match(r"STEPLOSS (\d+) (\S+) (\S+)", line)
+lines = []
+for raw in open(log_path, errors="replace"):
+    lines.extend(raw.rstrip("\n").split("\r"))  # tqdm writes progress bars with carriage returns
+for line in lines:
+    m = re.search(r"STEPLOSS (\d+) (\S+) (\S+)", line)
     if m:
         steps.append((int(m.group(1)), float(m.group(2)), float(m.group(3))))
         continue
