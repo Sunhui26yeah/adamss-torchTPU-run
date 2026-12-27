@@ -47,7 +47,11 @@ for seed in seeds:
     if torch.cuda.is_available():
         device = "cuda"
     else:
-        device = "cpu"
+        try:
+            import torch_tpu  # noqa: F401  registers the "tpu" device (TorchTPU)
+            device = "tpu"
+        except ImportError:
+            device = "cpu"
     num_labels = 2
     if task == "stsb":
         num_labels = 1
