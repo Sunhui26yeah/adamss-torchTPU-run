@@ -1,0 +1,16 @@
+{
+ "attempt": 1,
+ "type": "smoke",
+ "sha": "3e8187a",
+ "branch": "attempt-1",
+ "pr": 6,
+ "start_utc": "2026-12-27T05:28:59Z",
+ "end_utc": "2026-12-27T05:30:01Z",
+ "exit_code": 1,
+ "wall_time_s": 62.0,
+ "consistency": {},
+ "consistent": false,
+ "error_first_line": "torch.OutOfMemoryError: the TPU ran out of memory while allocating tensor float32[32, 223, 4096]",
+ "fixes_issue": "#2,#3,#5",
+ "opened_issue": "#8,[E4] #7"
+}
