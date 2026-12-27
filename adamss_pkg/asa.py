@@ -159,7 +159,9 @@ class SubspacesAllocator(object):
     
         if all_is==[] or torch.cat(all_is).size(0)<=self.curr_KK:
             return None, model 
-        mask_threshold = -torch.kthvalue(-torch.cat(all_is), self.curr_KK)[0].item() 
+        # aten::kthvalue has no TorchTPU kernel; the scores are tiny (one per subspace) and the result is
+        # read back with .item() anyway, so compute the same kthvalue on the CPU
+        mask_threshold = -torch.kthvalue(-torch.cat(all_is).cpu(), self.curr_KK)[0].item() 
  
    
  
