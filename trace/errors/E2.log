@@ -1,0 +1,24 @@
+===== occurrence 1 at 2026-12-27T05:31:00Z =====
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+Successfully renamed PrivateUse1 backend to 'tpu'. Device: device(type='tpu')
+Registered Python module for 'tpu'.
+Device type: tpu, Device index: default
+Initializing TPU distributed runtime
+[libtpu] init: build=libtpu_lts_20261215_a_RC01 cl=1045660263 accelerator_type=v5litepod-1 worker_id=0 --deepsea_chips_per_host_bounds=1,1,1 --deepsea_host_bounds=1,1,1 --deepsea_hal_included_devicepaths= --deepsea_hal_included_devs=0 --runtime_metric_service_port=8431 --deepsea_slice_builder_worker_port=8471 --deepsea_slice_builder_worker_addresses=(1)[10.206.0.3:8471]
+/home/<user>/op_probe.py:26: UserWarning: //TorchTpu/Performance// TPU is using HIGH precision as requested, but performance may be significantly lower. Consider using torch.set_float32_matmul_precision('medium') for better performance. (Triggered internally at csrc/ops/precision_context.cc:84.)
+  out = (a.to(dev) @ b.to(dev)).cpu().double()
+float32_matmul_precision: medium
+matmul fp32 max rel err vs fp64: 0.002282119474233277
+cpu fp32 max rel err vs fp64: 3.614195162438176e-07
+svd_lowrank OK torch.Size([1024, 100]) 0.00s
+block_diag OK torch.Size([30, 10]) 0.00s
+index_put np OK 150.0 0.73s
+kthvalue FAIL RuntimeError operator 'aten::kthvalue.values' is not implemented for TPU. Please file a feature request
+adamw step OK (None, -3.4234492778778076) 0.06s
+high matmul max rel err vs fp64: 1.3560888682005884e-05
+highest matmul max rel err vs fp64: 3.003397181612198e-07
+num_cache_hits=23 {44.2%}
+num_compilations=29
+num_unbounded_dynamic_hits=0
+peak_compilation_memory_bytes=unknown
+
