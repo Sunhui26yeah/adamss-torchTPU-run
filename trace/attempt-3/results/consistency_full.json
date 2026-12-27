@@ -1,0 +1,53 @@
+{
+ "mode": "full",
+ "checks": {
+  "F1_best_epoch_val_acc_pp": {
+   "tpu": 88.4476534296029,
+   "gpu": 88.08664259927798,
+   "diff": 0.3610108303249149,
+   "threshold": "|diff| <= 4.2 pp",
+   "pass": true
+  },
+  "F2_epoch_avg_trainable_params": {
+   "tpu": 46975.2,
+   "gpu": 46386.6,
+   "diff": "+1.27 %",
+   "threshold": "|rel diff| <= 10 %",
+   "pass": true
+  },
+  "F3_health(steps,evals,nonfinite)": {
+   "tpu": [
+    7800,
+    100,
+    0
+   ],
+   "gpu": [
+    7800,
+    100,
+    0
+   ],
+   "diff": "n/a",
+   "threshold": "7800 steps, 100 evals, 0 non-finite on both",
+   "pass": true
+  },
+  "informational": {
+   "final_epoch_val_acc_pp": [
+    87.00361010830325,
+    85.1985559566787
+   ],
+   "best_epoch": [
+    78,
+    18
+   ],
+   "mean_train_loss_last10_epochs": [
+    0.0410555576923077,
+    0.03299243461538462
+   ],
+   "best_acc_minus_paper_87.1_pp": [
+    1.3476534296029001,
+    0.9866425992779853
+   ]
+  }
+ },
+ "consistent": true
+}
