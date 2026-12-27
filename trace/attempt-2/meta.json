@@ -1,0 +1,53 @@
+{
+ "attempt": 2,
+ "type": "smoke",
+ "sha": "a1054da",
+ "branch": "attempt-2",
+ "pr": 9,
+ "start_utc": "2026-12-27T05:33:56Z",
+ "end_utc": "2026-12-27T05:46:43Z",
+ "exit_code": 0,
+ "wall_time_s": 767.0,
+ "consistency": {
+  "S1_health(steps,evals,nonfinite)": {
+   "tpu": [
+    156,
+    2,
+    0
+   ],
+   "gpu": [
+    156,
+    2,
+    0
+   ],
+   "diff": "n/a",
+   "threshold": "156 steps, 2 evals, 0 non-finite on both",
+   "pass": true
+  },
+  "S2_step0_loss": {
+   "tpu": 0.732616,
+   "gpu": 0.738027,
+   "diff": -0.005410999999999944,
+   "threshold": "|diff| <= 0.05",
+   "pass": true
+  },
+  "S3_mean_train_loss": {
+   "tpu": 0.7368953141025641,
+   "gpu": 0.7444645064102564,
+   "diff": -0.007569192307692263,
+   "threshold": "|diff| <= 0.10",
+   "pass": true
+  },
+  "S4_epoch1_val_acc_pp": {
+   "tpu": 50.90252707581227,
+   "gpu": 53.79061371841155,
+   "diff": -2.8880866425992746,
+   "threshold": "|diff| <= 10 pp",
+   "pass": true
+  }
+ },
+ "consistent": true,
+ "error_first_line": null,
+ "fixes_issue": "#7,#8",
+ "opened_issue": null
+}
